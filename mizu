@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>木曽三川リアル水流シミュレーション</title>
+    <style>
+        body {
+            font-family: 'Hiragino Maru Gothic ProN', 'Meiryo', sans-serif;
+            background-color: #e0f7fa;
+            color: #333;
+            text-align: center;
+            margin: 0;
+            padding: 10px;
+        }
+        h1 { color: #006064; font-size: 24px; margin-bottom: 5px; }
+        .instruction { font-size: 14px; margin-bottom: 15px; }
+        .panel {
+            background: #ffffff;
+            padding: 15px;
+            border-radius: 15px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+            display: inline-block;
+            margin-bottom: 15px;
+            max-width: 650px;
+        }
+        .tool-row { margin-bottom: 10px; }
+        button {
+            padding: 8px 12px;
+            font-size: 14px;
+            font-weight: bold;
+            margin: 4px;
+            cursor: pointer;
+            border: 3px solid transparent;
+            border-radius: 8px;
+            transition: 0.2s;
+        }
+        button:hover { opacity: 0.8; transform: scale(1.05); }
+        
+        #btn-black { background-color: #333; color: white; }
+        #btn-red { background-color: #e74c3c; color: white; }
+        #btn-blue { background-color: #3498db; color: white; }
+        #btn-eraser { background-color: #bdc3c7; color: black; border: 2px dashed #7f8c8d; }
+        #btn-water { background-color: #00bcd4; color: white; border: 3px dashed #00838f; animation: pulse 1.5s infinite; }
+        
+        .action-btn { background-color: #fff9c4; color: #333; border: 2px solid #fbc02d; }
+        
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(0, 188, 212, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(0, 188, 212, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(0, 188, 212, 0); }
+        }
+
+        .active { border: 3px solid #ff4081 !important; transform: scale(1.1); }
+        
+        #canvas-box {
+            position: relative;
+            display: inline-block;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            background: white;
+            border: 5px solid #bdc3c7;
+            border-radius: 10px;
+            overflow: hidden;
+            width: 600px;
+            height: 800px;
+        }
+        canvas { position: absolute; top: 0; left: 0; }
+        
+        /* レイヤー構造 */
+        #bgCanvas { z-index: 1; }
+        #waterCanvas { z-index: 2; } 
+        #drawCanvas { z-index: 3; pointer-events: none; }
+        #dangerCanvas { z-index: 4; pointer-events: none; }
+        #interactionCanvas { z-index: 5; cursor: crosshair; }
+
+        /* 工事費用の表示（パネル内に配置） */
+        #cost-container {
+            display: inline-block;
+            background: #fff3e0;
+            padding: 6px 15px;
+            border-radius: 8px;
+            border: 2px solid #f39c12;
+            margin-left: 10px;
+            vertical-align: middle;
+        }
+        .cost-label { font-size: 11px; color: #7f8c8d; display: block; margin-bottom: -2px; }
+        #cost-value { color: #d35400; font-size: 18px; font-weight: bold; }
+
+        .fallback-box {
+            background: #ffeaa7;
+            padding: 8px 15px;
+            border-radius: 8px;
+            display: inline-block;
+            font-size: 12px;
+            margin-bottom: 10px;
+            border: 2px dashed #fdcb6e;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🏞️ リアル水流シミュレーション (木曽三川モデル)</h1>
+    <p class="instruction">
+        【白・黒・赤＝陸地(水がせき止められる)】【青・水色＝水路(水が通る)】<br>
+        ⚠️<b>氾濫</b>(水が大きく滞留) や ⚠️<b>決壊</b>(激流の連続衝突) に注意！
+    </p>
+
+    <div class="fallback-box">
+        オリジナル画像を読み込む ➡️ 
+        <input type="file" id="imageLoader" accept="image/png, image/jpeg">
+    </div><br>
+
+    <div class="panel">
+        <div class="tool-row">
+            <button id="btn-black" class="tool-btn active" onclick="setTool('black', this)">🪏 うめたて(黒)</button>
+            <button id="btn-red" class="tool-btn" onclick="setTool('red', this)">⛰️ ていぼう(赤)</button>
+            <button id="btn-blue" class="tool-btn" onclick="setTool('blue', this)">🛠️ けずる(青)</button>
+            <button id="btn-eraser" class="tool-btn" onclick="setTool('eraser', this)">🧼 消しゴム</button>
+            <button id="btn-water" class="tool-btn" onclick="setTool('water', this)">💧 わき出し口</button>
+        </div>
+        
+        <div class="tool-row">
+            <button class="action-btn" onclick="undo()">↩️ 戻す</button>
+            <button class="action-btn" onclick="redo()">↪️ 進む</button>
+            <label style="margin-left: 10px; font-weight: bold; font-size: 13px;">太さ: <input type="range" id="penSize" min="5" max="40" value="15" style="vertical-align: middle;"></label>
+            <button onclick="clearWater()" style="background:#ecf0f1; margin-left: 5px;">🌊 水を止める</button>
+            <button onclick="clearAll()" style="background:#ffcdd2; color:red;">🗑️ 消す</button>
+            
+            <div id="cost-container">
+                <span class="cost-label">概算工事費用</span>
+                <span id="cost-value">0万円</span>
+            </div>
+        </div>
+    </div>
+    <br>
+    
+    <div id="canvas-box">
+        <canvas id="bgCanvas"></canvas>
+        <canvas id="waterCanvas"></canvas>
+        <canvas id="drawCanvas"></canvas>
+        <canvas id="dangerCanvas"></canvas>
+        <canvas id="interactionCanvas"></canvas>
+    </div>
+
+    <!-- 背景画像 (なければ木曽三川を自動生成) -->
+    <img id="sourceImage" src="image_8c095f.png" crossorigin="anonymous" style="display:none;">
+
+    <script>
+        const W = 600, H = 800;
+        const bgCtx = document.getElementById('bgCanvas').getContext('2d');
+        const waterCtx = document.getElementById('waterCanvas').getContext('2d');
+        const drawCtx = document.getElementById('drawCanvas').getContext('2d');
+        const dangerCtx = document.getElementById('dangerCanvas').getContext('2d');
+        const interCanvas = document.getElementById('interactionCanvas');
+        
+        const solidCanvas = document.createElement('canvas');
+        const solidCtx = solidCanvas.getContext('2d', { willReadFrequently: true });
+        
+        let solidData = null;
+        let baseBgImageData = null; 
+        let baseSolidImageData = null; 
+
+        let tool = 'black';
+        let isDrawing = false;
+        let lastPos = null;
+
+        let particles = [];
+        let waterSources = []; 
+        let history = [];
+        let historyStep = -1;
+        let totalCost = 0; 
+        
+        const COST_RATES = {
+            'black': 0.5, 'red': 2.0, 'blue': 1.0, 'eraser': 0.2
+        };
+
+        const GRID_SIZE = 25; 
+
+        function init() {
+            [document.getElementById('bgCanvas'), document.getElementById('waterCanvas'),
+             document.getElementById('drawCanvas'), document.getElementById('dangerCanvas'),
+             interCanvas, solidCanvas].forEach(c => {
+                c.width = W; c.height = H;
+            });
+
+            const img = document.getElementById('sourceImage');
+            img.onload = () => processImage(img);
+            img.onerror = () => drawKisoSansenMap();
+            
+            if (img.complete) {
+                if(img.naturalWidth !== 0) processImage(img);
+                else drawKisoSansenMap();
+            }
+
+            document.getElementById('imageLoader').addEventListener('change', function(e){
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    const newImg = new Image();
+                    newImg.onload = () => processImage(newImg);
+                    newImg.src = event.target.result;
+                }
+                if (e.target.files[0]) reader.readAsDataURL(e.target.files[0]);
+            });
+
+            interCanvas.addEventListener('mousedown', startAction);
+            interCanvas.addEventListener('mousemove', doAction);
+            window.addEventListener('mouseup', endAction);
+            
+            interCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); startAction(e.touches[0]); }, {passive:false});
+            interCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); doAction(e.touches[0]); }, {passive:false});
+            window.addEventListener('touchend', endAction);
+
+            saveState();
+            requestAnimationFrame(loop);
+        }
+
+        // --- 木曽三川のマップを生成 ---
+        function drawKisoSansenMap() {
+            bgCtx.fillStyle = '#ffffff';
+            bgCtx.fillRect(0, 0, W, H);
+            
+            solidCtx.fillStyle = '#000000';
+            solidCtx.fillRect(0, 0, W, H);
+
+            solidCtx.globalCompositeOperation = 'destination-out';
+            
+            const drawRiver = (ctx, color, width, p) => {
+                ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                if(color) ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                ctx.moveTo(p[0].x, p[0].y);
+                ctx.bezierCurveTo(p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y);
+                ctx.stroke();
+            };
+
+            // 揖斐川 (水色系)
+            const pIbi = [{x:80, y:-50}, {x:120, y:300}, {x:50, y:600}, {x:130, y:850}];
+            drawRiver(bgCtx, '#00bcd4', 50, pIbi);
+            drawRiver(solidCtx, null, 50, pIbi);
+
+            // 長良川 (青色系)
+            const pNag = [{x:250, y:-50}, {x:230, y:400}, {x:130, y:600}, {x:200, y:850}];
+            drawRiver(bgCtx, '#3498db', 45, pNag);
+            drawRiver(solidCtx, null, 45, pNag);
+
+            // 木曽川 (青緑系)
+            const pKis = [{x:450, y:-50}, {x:400, y:300}, {x:300, y:500}, {x:290, y:850}];
+            drawRiver(bgCtx, '#00acc1', 70, pKis);
+            drawRiver(solidCtx, null, 70, pKis);
+
+            solidCtx.globalCompositeOperation = 'source-over';
+            
+            updateCollisionMap();
+            saveBaseMap(); 
+        }
+
+        // 画像処理（青・水色の両方を「通れる水路」として認識）
+        function processImage(imageElement) {
+            bgCtx.clearRect(0, 0, W, H);
+            bgCtx.drawImage(imageElement, 0, 0, W, H);
+            solidCtx.clearRect(0, 0, W, H);
+            
+            try {
+                let tempCanvas = document.createElement('canvas');
+                tempCanvas.width = W; tempCanvas.height = H;
+                let tempCtx = tempCanvas.getContext('2d');
+                tempCtx.drawImage(imageElement, 0, 0, W, H);
+                let imgData = tempCtx.getImageData(0, 0, W, H);
+                let data = imgData.data;
+                
+                let solidImgData = solidCtx.getImageData(0, 0, W, H);
+                let sData = solidImgData.data;
+
+                for (let i = 0; i < data.length; i += 4) {
+                    let r = data[i], g = data[i+1], b = data[i+2], a = data[i+3];
+                    if (a > 128) {
+                        // 青色(b > r+20 && b > g+20) または 水色・シアン(b > r+20 && g > r+20) の判定
+                        const isBlue = (b > r + 20) && (b > g + 20);
+                        const isCyan = (b > r + 20) && (g > r + 20);
+
+                        if (isBlue || isCyan) {
+                            sData[i+3] = 0; // 水路（通り抜け可能）
+                        } else {
+                            // その他（白、黒、赤など）はすべて壁
+                            sData[i] = 0; sData[i+1] = 0; sData[i+2] = 0; sData[i+3] = 255;
+                        }
+                    } else {
+                        sData[i+3] = 0;
+                    }
+                }
+                solidCtx.putImageData(solidImgData, 0, 0);
+                updateCollisionMap();
+                saveBaseMap(); 
+            } catch(e) { console.error(e); }
+        }
+
+        function saveBaseMap() {
+            baseBgImageData = bgCtx.getImageData(0, 0, W, H);
+            baseSolidImageData = solidCtx.getImageData(0, 0, W, H);
+        }
+
+        function setTool(t, btn) {
+            tool = t;
+            document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        }
+
+        function getPos(e) {
+            const rect = interCanvas.getBoundingClientRect();
+            return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        }
+
+        function startAction(e) {
+            const pos = getPos(e);
+            if (tool === 'water') {
+                waterSources.push({ x: pos.x, y: pos.y });
+                return;
+            }
+            isDrawing = true; lastPos = pos; doAction(e);
+        }
+
+        function endAction() {
+            if (isDrawing && tool !== 'water') { updateCollisionMap(); saveState(); }
+            isDrawing = false; lastPos = null;
+            drawCtx.beginPath(); solidCtx.beginPath();
+        }
+
+        function doAction(e) {
+            if (!isDrawing || tool === 'water') return;
+            const pos = getPos(e);
+            const size = parseInt(document.getElementById('penSize').value);
+            
+            drawCtx.lineWidth = size; drawCtx.lineCap = 'round'; drawCtx.lineJoin = 'round';
+            solidCtx.lineWidth = size; solidCtx.lineCap = 'round'; solidCtx.lineJoin = 'round';
+
+            if (lastPos && COST_RATES[tool]) {
+                const dist = Math.sqrt(Math.pow(pos.x - lastPos.x, 2) + Math.pow(pos.y - lastPos.y, 2));
+                totalCost += (dist * (size / 10)) * COST_RATES[tool];
+                updateCostDisplay();
+            }
+            lastPos = pos;
+
+            if (tool === 'eraser' || tool === 'blue') {
+                if (tool === 'blue') {
+                    drawCtx.globalCompositeOperation = 'source-over';
+                    drawCtx.strokeStyle = '#3498db'; 
+                    drawCtx.lineTo(pos.x, pos.y); drawCtx.stroke();
+                } else {
+                    drawCtx.globalCompositeOperation = 'destination-out';
+                    drawCtx.lineTo(pos.x, pos.y); drawCtx.stroke();
+                }
+                solidCtx.globalCompositeOperation = 'destination-out';
+                solidCtx.lineTo(pos.x, pos.y); solidCtx.stroke();
+            } else { 
+                drawCtx.globalCompositeOperation = 'source-over'; solidCtx.globalCompositeOperation = 'source-over';
+                drawCtx.strokeStyle = tool === 'black' ? '#333333' : '#e74c3c';
+                solidCtx.strokeStyle = '#000000'; 
+                drawCtx.lineTo(pos.x, pos.y); drawCtx.stroke();
+                solidCtx.lineTo(pos.x, pos.y); solidCtx.stroke();
+            }
+            
+            drawCtx.beginPath(); drawCtx.moveTo(pos.x, pos.y);
+            solidCtx.beginPath(); solidCtx.moveTo(pos.x, pos.y);
+        }
+
+        // 万を超えたら「億」に切り替える表示関数
+        function updateCostDisplay() { 
+            let c = Math.floor(totalCost);
+            let text = "";
+            if (c >= 10000) {
+                let oku = Math.floor(c / 10000);
+                let man = c % 10000;
+                text = man > 0 ? `${oku}億${man.toLocaleString()}万円` : `${oku}億円`;
+            } else {
+                text = `${c.toLocaleString()}万円`;
+            }
+            document.getElementById('cost-value').innerText = text; 
+        }
+
+        function saveState() {
+            historyStep++; history.length = historyStep; 
+            history.push({ draw: drawCtx.getImageData(0, 0, W, H), solid: solidCtx.getImageData(0, 0, W, H), cost: totalCost });
+            if (history.length > 20) { history.shift(); historyStep--; }
+            updateCostDisplay();
+        }
+
+        function undo() { if (historyStep > 0) { historyStep--; restoreState(history[historyStep]); } }
+        function redo() { if (historyStep < history.length - 1) { historyStep++; restoreState(history[historyStep]); } }
+        function restoreState(state) { 
+            drawCtx.putImageData(state.draw, 0, 0); solidCtx.putImageData(state.solid, 0, 0); 
+            totalCost = state.cost; updateCollisionMap(); updateCostDisplay();
+        }
+        
+        function updateCollisionMap() { solidData = solidCtx.getImageData(0, 0, W, H).data; }
+
+        function isSolidPoint(x, y) {
+            if (x < 0 || x >= W) return true; 
+            if (y < 0) return true; 
+            if (y >= H) return false; 
+            if (!solidData) return false;
+            const idx = (Math.floor(y) * W + Math.floor(x)) * 4 + 3;
+            return solidData[idx] > 128; 
+        }
+
+        function checkSolidRadius(x, y, r) {
+            if (isSolidPoint(x, y)) return true;
+            if (isSolidPoint(x + r, y)) return true;
+            if (isSolidPoint(x - r, y)) return true;
+            if (isSolidPoint(x, y + r)) return true;
+            if (isSolidPoint(x, y - r)) return true;
+            
+            const r2 = r * 0.707;
+            if (isSolidPoint(x + r2, y + r2)) return true;
+            if (isSolidPoint(x - r2, y + r2)) return true;
+            if (isSolidPoint(x + r2, y - r2)) return true;
+            if (isSolidPoint(x - r2, y - r2)) return true;
+            
+            return false;
+        }
+
+        function clearWater() { particles = []; waterSources = []; dangerCtx.clearRect(0, 0, W, H); }
+        
+        function clearAll() {
+            clearWater(); totalCost = 0; updateCostDisplay(); drawCtx.clearRect(0, 0, W, H);
+            if (baseBgImageData && baseSolidImageData) {
+                bgCtx.putImageData(baseBgImageData, 0, 0); solidCtx.putImageData(baseSolidImageData, 0, 0); updateCollisionMap();
+            } else { drawKisoSansenMap(); }
+            history = []; historyStep = -1; saveState();
+        }
+
+        function loop() {
+            waterCtx.clearRect(0, 0, W, H);
+            dangerCtx.clearRect(0, 0, W, H);
+            
+            let maxParticles = waterSources.length * 3500;
+            if (maxParticles > 10000) maxParticles = 10000;
+
+            if (particles.length < maxParticles) {
+                waterSources.forEach(src => {
+                    for(let i = 0; i < 8; i++) {
+                        particles.push({
+                            x: src.x + (Math.random() - 0.5) * 50,
+                            y: src.y + (Math.random() - 0.5) * 30,
+                            vx: (Math.random() - 0.5) * 5,
+                            vy: Math.random() * 2 + 1,
+                            radius: 4 
+                        });
+                    }
+                });
+            }
+
+            let gridW = Math.ceil(W / GRID_SIZE);
+            let gridH = Math.ceil(H / GRID_SIZE);
+            
+            let dangerGrid = new Array(gridW).fill(0).map(() => new Array(gridH).fill(0).map(() => ({
+                count: 0,
+                stuck: 0,
+                collisions: 0
+            })));
+
+            waterCtx.fillStyle = 'rgba(41, 171, 226, 0.7)';
+            waterCtx.beginPath();
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+
+                if (p.y >= H) { particles.splice(i, 1); continue; }
+                if (p.x < -50 || p.x > W + 50) { particles.splice(i, 1); continue; }
+                
+                p.vy += 0.3; 
+                if (p.vy > 6) p.vy = 6;
+                p.vx *= 0.98; 
+                p.vx += (Math.random() - 0.5) * 0.6;
+
+                let speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+                let steps = Math.ceil(speed * 4.0); 
+                if (steps < 1) steps = 1;
+
+                let stepVx = p.vx / steps;
+                let stepVy = p.vy / steps;
+                
+                let collidedThisFrame = false;
+
+                for (let s = 0; s < steps; s++) {
+                    let nextX = p.x + stepVx;
+                    let nextY = p.y + stepVy;
+
+                    if (checkSolidRadius(nextX, nextY, p.radius)) {
+                        collidedThisFrame = true;
+                        let blockX = checkSolidRadius(nextX, p.y, p.radius);
+                        let blockY = checkSolidRadius(p.x, nextY, p.radius);
+
+                        if (!blockX && blockY) { 
+                            p.x = nextX;
+                            p.vy = 0;
+                            p.vx += (Math.random() > 0.5 ? 1 : -1) * (1.5 + Math.random());
+                        } else if (blockX && !blockY) { 
+                            p.y = nextY;
+                            p.vx *= -0.5;
+                        } else { 
+                            p.vx *= -0.3;
+                            p.vy *= 0.5;
+                        }
+                        break; 
+                    } else {
+                        p.x = nextX;
+                        p.y = nextY;
+                    }
+                }
+
+                waterCtx.moveTo(p.x, p.y);
+                waterCtx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+
+                let col = Math.floor(p.x / GRID_SIZE);
+                let row = Math.floor(p.y / GRID_SIZE);
+                if (col >= 0 && col < gridW && row >= 0 && row < gridH) {
+                    let cell = dangerGrid[col][row];
+                    cell.count++;
+                    if (collidedThisFrame && speed > 2.5) cell.collisions++;
+                    if (speed < 0.8) cell.stuck++;
+                }
+            }
+            
+            waterCtx.fill();
+
+            // ⚠️危険アラートの描画（基準を少し緩和）
+            for(let c = 0; c < gridW; c++) {
+                for(let r = 0; r < gridH; r++) {
+                    let cell = dangerGrid[c][r];
+                    if(cell.count > 30) { // 全体水量の基準を引き上げ (15 -> 30)
+                        if(cell.collisions > 30) { // 衝突判定を緩和 (15 -> 30)
+                            dangerCtx.fillStyle = 'rgba(231, 76, 60, 0.6)';
+                            dangerCtx.fillRect(c * GRID_SIZE, r * GRID_SIZE, GRID_SIZE, GRID_SIZE);
+                            dangerCtx.fillStyle = '#c0392b';
+                            dangerCtx.font = "bold 12px sans-serif";
+                            dangerCtx.fillText("⚠️決壊", c * GRID_SIZE - 5, r * GRID_SIZE + 15);
+                        } else if(cell.stuck > 45) { // 滞留判定を緩和 (25 -> 45)
+                            dangerCtx.fillStyle = 'rgba(241, 196, 15, 0.6)';
+                            dangerCtx.fillRect(c * GRID_SIZE, r * GRID_SIZE, GRID_SIZE, GRID_SIZE);
+                            dangerCtx.fillStyle = '#d35400';
+                            dangerCtx.font = "bold 12px sans-serif";
+                            dangerCtx.fillText("⚠️氾濫", c * GRID_SIZE - 5, r * GRID_SIZE + 15);
+                        }
+                    }
+                }
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
